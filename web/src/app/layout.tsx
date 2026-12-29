@@ -26,6 +26,14 @@ export const metadata: Metadata = {
   title: 'Ichnois — Join the Waitlist',
   description:
     'Bugs are the nasty things let us beat them. Join the early access waitlist for Ichnois.',
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/brand/icon-512.png', type: 'image/png', sizes: '512x512' },
+    ],
+    shortcut: '/favicon.ico',
+    apple: '/brand/icon-512.png',
+  },
 };
 
 export default function RootLayout({
