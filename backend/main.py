@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, field_validator, model_validator
 
@@ -20,6 +22,56 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 PHONE_ALLOWED_RE = re.compile(r"^[0-9+\-() ]+$")
 MAX_PHONE_LEN = 20
 MAX_MESSAGE_LEN = 280
+MAX_TRACKED_IPS = 5000
+
+_ip_buckets: dict[str, deque[float]] = {}
+
+
+def reset_rate_limiter() -> None:
+    """Clear in-memory rate limit buckets (used by tests)."""
+    _ip_buckets.clear()
+
+
+def _get_client_ip(request: Request) -> str:
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_rate_limit(request: Request) -> None:
+    max_requests = int(os.getenv("WAITLIST_RATE_LIMIT_MAX", "5"))
+    window_sec = int(os.getenv("WAITLIST_RATE_LIMIT_WINDOW_SEC", "600"))
+    if max_requests <= 0 or window_sec <= 0:
+        return
+
+    now = time.monotonic()
+    ip = _get_client_ip(request)
+    bucket = _ip_buckets.setdefault(ip, deque())
+
+    while bucket and now - bucket[0] >= window_sec:
+        bucket.popleft()
+
+    if len(bucket) >= max_requests:
+        retry_after = max(1, int(window_sec - (now - bucket[0])) + 1)
+        raise HTTPException(
+            status_code=429,
+            detail="Too many waitlist requests. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    bucket.append(now)
+
+    if len(_ip_buckets) > MAX_TRACKED_IPS:
+        stale = [k for k, v in _ip_buckets.items() if not v or now - v[-1] >= window_sec]
+        for k in stale:
+            _ip_buckets.pop(k, None)
 
 
 class WaitlistRequest(BaseModel):
@@ -126,7 +178,8 @@ def health() -> dict[str, str]:
 
 
 @app.post("/api/waitlist")
-def join_waitlist(payload: WaitlistRequest) -> dict[str, object]:
+def join_waitlist(payload: WaitlistRequest, request: Request) -> dict[str, object]:
+    _enforce_rate_limit(request)
     saved = upsert_signup(
         email=str(payload.email),
         wants_to_connect=payload.wants_to_connect,

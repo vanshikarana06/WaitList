@@ -21,8 +21,10 @@ import turso  # noqa: E402
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db_file = tmp_path / "test_waitlist.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_file))
+    monkeypatch.setenv("WAITLIST_RATE_LIMIT_MAX", "20")
     monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
     monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    main.reset_rate_limiter()
     turso.init_db()
     with TestClient(main.app) as tc:
         yield tc
@@ -190,3 +192,19 @@ def test_migration_upgrades_legacy_table_without_losing_rows(
     assert row["name"] == "Legacy User"
     assert row["phone"] is None
     assert row["message"] is None
+
+
+def test_rate_limit_blocks_excessive_requests(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAITLIST_RATE_LIMIT_MAX", "2")
+    monkeypatch.setenv("WAITLIST_RATE_LIMIT_WINDOW_SEC", "60")
+    main.reset_rate_limiter()
+
+    for i in range(2):
+        r = client.post("/api/waitlist", json={"email": f"user{i}@example.com"})
+        assert r.status_code == 200
+
+    blocked = client.post("/api/waitlist", json={"email": "user3@example.com"})
+    assert blocked.status_code == 429
+    assert "Retry-After" in blocked.headers

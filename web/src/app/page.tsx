@@ -15,8 +15,51 @@ import { WaitlistFooter } from '@/components/WaitlistFooter';
 
 const MAX_MESSAGE_LEN = 280;
 const MAX_PHONE_LEN = 20;
+const RATE_LIMIT_STORAGE_KEY = 'ichnois_waitlist_attempts_v1';
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+const RATE_LIMIT_MAX_ATTEMPTS = 3;
+const RATE_LIMIT_COOLDOWN_MS = 15 * 1000; // 15s between submits
 const PROMO_VIDEO_SRC =
   'https://res.cloudinary.com/hq2sjc4o/video/upload/v1798545494/4d8955c9-21c6-413d-85d9-c3d2df4762a3.mp4';
+
+function readRecentAttempts(now: number): number[] {
+  try {
+    const raw = window.localStorage.getItem(RATE_LIMIT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
+      .filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+  } catch {
+    return [];
+  }
+}
+
+function writeAttempts(timestamps: number[]) {
+  try {
+    window.localStorage.setItem(RATE_LIMIT_STORAGE_KEY, JSON.stringify(timestamps));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+function computeWaitSeconds(now: number): number {
+  const recent = readRecentAttempts(now);
+  if (recent.length === 0) return 0;
+
+  let waitMs = 0;
+  const last = recent[recent.length - 1];
+  const sinceLast = now - last;
+  if (sinceLast < RATE_LIMIT_COOLDOWN_MS) {
+    waitMs = Math.max(waitMs, RATE_LIMIT_COOLDOWN_MS - sinceLast);
+  }
+  if (recent.length >= RATE_LIMIT_MAX_ATTEMPTS) {
+    const oldest = recent[0];
+    waitMs = Math.max(waitMs, RATE_LIMIT_WINDOW_MS - (now - oldest));
+  }
+  return Math.max(0, Math.ceil(waitMs / 1000));
+}
 
 type YetiAction = 'walk' | 'sip' | 'wave' | 'jump' | 'think' | 'idle';
 
@@ -235,8 +278,28 @@ export default function WaitlistPage() {
   const [socialHandles, setSocialHandles] = React.useState('');
   const [phone, setPhone] = React.useState('');
   const [message, setMessage] = React.useState('');
+  const [honeypot, setHoneypot] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
+  const [cooldownSec, setCooldownSec] = React.useState(0);
+  const [rateLimitNote, setRateLimitNote] = React.useState<string | null>(null);
   const [showSuccess, setShowSuccess] = React.useState(false);
+  const inFlightRef = React.useRef(false);
+
+  React.useEffect(() => {
+    const initialWait = computeWaitSeconds(Date.now());
+    if (initialWait > 0) setCooldownSec(initialWait);
+  }, []);
+
+  React.useEffect(() => {
+    if (cooldownSec <= 0) {
+      setRateLimitNote(null);
+      return;
+    }
+    const id = setTimeout(() => {
+      setCooldownSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(id);
+  }, [cooldownSec]);
 
   React.useEffect(() => {
     if (!videoOpen) return;
@@ -277,9 +340,35 @@ export default function WaitlistPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedEmail = email.trim();
-    if (!trimmedEmail || submitting) return;
+    if (!trimmedEmail || submitting || inFlightRef.current) return;
 
+    // Silent honeypot trap for automated form bots
+    if (honeypot.trim().length > 0) {
+      resetForm();
+      setHoneypot('');
+      setShowSuccess(true);
+      return;
+    }
+
+    // Client-side sliding-window & burst cooldown check
+    const now = Date.now();
+    const waitSec = Math.max(cooldownSec, computeWaitSeconds(now));
+    if (waitSec > 0) {
+      setCooldownSec(waitSec);
+      setRateLimitNote(
+        `Too many attempts. Please wait ${waitSec}s before submitting again.`
+      );
+      return;
+    }
+
+    inFlightRef.current = true;
     setSubmitting(true);
+    setRateLimitNote(null);
+
+    const updatedAttempts = [...readRecentAttempts(now), now];
+    writeAttempts(updatedAttempts);
+    const nextCooldown = computeWaitSeconds(now);
+    if (nextCooldown > 0) setCooldownSec(nextCooldown);
 
     const baseUrl = (
       process.env.NEXT_PUBLIC_WAITLIST_API_URL || 'http://127.0.0.1:8000'
@@ -302,17 +391,30 @@ export default function WaitlistPage() {
     }
 
     try {
-      await fetch(`${baseUrl}/api/waitlist`, {
+      const res = await fetch(`${baseUrl}/api/waitlist`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-    } catch {
-      // Always-success UX: still confirm receipt cleanly even if API is unreachable.
-    } finally {
-      setSubmitting(false);
+      if (res.status === 429) {
+        const retryHeader = Number(res.headers.get('Retry-After'));
+        const retrySec =
+          Number.isFinite(retryHeader) && retryHeader > 0 ? Math.ceil(retryHeader) : 30;
+        setCooldownSec((prev) => Math.max(prev, retrySec));
+        setRateLimitNote(
+          `Rate limit reached. Please wait ${retrySec}s before trying again.`
+        );
+        return;
+      }
       resetForm();
       setShowSuccess(true);
+    } catch {
+      // Always-success UX: still confirm receipt cleanly even if API is unreachable.
+      resetForm();
+      setShowSuccess(true);
+    } finally {
+      inFlightRef.current = false;
+      setSubmitting(false);
     }
   };
 
@@ -664,13 +766,42 @@ export default function WaitlistPage() {
                 </div>
               )}
 
+              {/* Hidden Honeypot Trap for Automated Bots */}
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor="waitlist-website">Website</label>
+                <input
+                  id="waitlist-website"
+                  name="website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                />
+              </div>
+
+              {rateLimitNote && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-[#FFF8E6] border-[1.5px] border-[#D97706] px-3.5 py-2.5 font-mono text-[11.5px] font-bold text-[#92400E]"
+                >
+                  {rateLimitNote}
+                </div>
+              )}
+
               {/* Submit Button */}
               <button
                 type="submit"
-                disabled={submitting}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-70 text-[#FAF6EE] border-[2px] border-[#182230] shadow-[4px_4px_0_#182230] font-display text-[15.5px] font-bold transition-transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                disabled={submitting || cooldownSec > 0}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-65 disabled:cursor-not-allowed text-[#FAF6EE] border-[2px] border-[#182230] shadow-[4px_4px_0_#182230] font-display text-[15.5px] font-bold transition-transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
               >
-                <span>{submitting ? 'Joining...' : 'Join Waitlist'}</span>
+                <span>
+                  {submitting
+                    ? 'Joining...'
+                    : cooldownSec > 0
+                      ? `Wait ${cooldownSec}s`
+                      : 'Join Waitlist'}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
