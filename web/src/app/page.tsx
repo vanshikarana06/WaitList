@@ -15,7 +15,8 @@ import { WaitlistFooter } from '@/components/WaitlistFooter';
 
 const MAX_MESSAGE_LEN = 280;
 const MAX_PHONE_LEN = 20;
-const PROMO_VIDEO_SRC = '/brand/ichnois-promo.mp4';
+const PROMO_VIDEO_SRC =
+  'https://res.cloudinary.com/hq2sjc4o/video/upload/v1798545494/4d8955c9-21c6-413d-85d9-c3d2df4762a3.mp4';
 
 type YetiAction = 'walk' | 'sip' | 'wave' | 'jump' | 'think' | 'idle';
 
@@ -208,6 +209,25 @@ function NavbarPatrolYeti({ onJoinClick }: { onJoinClick: () => void }) {
 export default function WaitlistPage() {
   const [ctaHovered, setCtaHovered] = React.useState(false);
   const [videoOpen, setVideoOpen] = React.useState(false);
+  const [videoReady, setVideoReady] = React.useState(false);
+  const [logoReady, setLogoReady] = React.useState(false);
+  const [hangingReady, setHangingReady] = React.useState(false);
+
+  const videoRef = React.useRef<HTMLVideoElement>(null);
+  const logoImgRef = React.useRef<HTMLImageElement>(null);
+  const hangingImgRef = React.useRef<HTMLImageElement>(null);
+
+  React.useEffect(() => {
+    if (videoRef.current && videoRef.current.readyState >= 2) {
+      setVideoReady(true);
+    }
+    if (logoImgRef.current?.complete) {
+      setLogoReady(true);
+    }
+    if (hangingImgRef.current?.complete) {
+      setHangingReady(true);
+    }
+  }, []);
 
   const [email, setEmail] = React.useState('');
   const [wantsToConnect, setWantsToConnect] = React.useState(false);
@@ -304,15 +324,26 @@ export default function WaitlistPage() {
           {/* Left: Cap-Wearing Yeti Leaning on ichnois */}
           <a
             href="#top"
-            className="flex items-center shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/40 rounded-lg"
+            className="relative flex items-center shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/40 rounded-lg"
             aria-label="Ichnois Home"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
+              ref={logoImgRef}
               src="/brand/yeti-cap-ichnois.png"
               alt="Ichnois"
-              className="h-[64px] sm:h-[72px] w-auto object-contain transition-transform duration-200 ease-out group-hover:-rotate-2 group-hover:scale-[1.03]"
+              onLoad={() => setLogoReady(true)}
+              onError={() => setLogoReady(true)}
+              className={`h-[64px] sm:h-[72px] w-auto object-contain transition-all duration-300 ease-out group-hover:-rotate-2 group-hover:scale-[1.03] ${
+                logoReady ? 'opacity-100' : 'opacity-0'
+              }`}
             />
+            {!logoReady && (
+              <span
+                aria-hidden="true"
+                className="skeleton-sketch absolute inset-y-2 left-0 w-24 rounded-xl border border-[#182230]/10 pointer-events-none"
+              />
+            )}
           </a>
 
           {/* Middle: Interactive Stop-and-Go Yeti resting right on the navbar border */}
@@ -403,11 +434,22 @@ export default function WaitlistPage() {
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
+                    ref={hangingImgRef}
                     src="/brand/yeti-hanging.png"
                     alt="Caped Yeti hanging from the word things"
-                    className="w-[100px] sm:w-[126px] lg:w-[140px] max-w-none h-auto object-contain"
+                    onLoad={() => setHangingReady(true)}
+                    onError={() => setHangingReady(true)}
+                    className={`w-[100px] sm:w-[126px] lg:w-[140px] max-w-none h-auto object-contain transition-opacity duration-300 ${
+                      hangingReady ? 'opacity-100' : 'opacity-0'
+                    }`}
                     draggable={false}
                   />
+                  {!hangingReady && (
+                    <span
+                      aria-hidden="true"
+                      className="skeleton-sketch absolute inset-2 rounded-2xl border border-[#182230]/10 pointer-events-none"
+                    />
+                  )}
                 </span>
               </span>{' '}
               <span className="inline-block rotate-[1.2deg]">let us beat them</span>
@@ -426,34 +468,46 @@ export default function WaitlistPage() {
             </div>
           </div>
 
-          {/* ── 3. FRAMELESS 16:9 PEEKING VIDEO ── */}
+          {/* ── 3. THEMED 16:9 VIDEO FRAME (Zero text on border) ── */}
           <div className="relative max-w-[1120px] mx-auto px-5 sm:px-8 mt-10 sm:mt-12 pb-12 sm:pb-16">
             <button
               type="button"
               onClick={() => setVideoOpen(true)}
               aria-label="Expand and play Ichnois walkthrough video"
-              className="group relative block w-full rounded-2xl overflow-hidden bg-[#0B1120] shadow-[0_24px_64px_-20px_rgba(24,34,48,0.28)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2563EB]/30 transition-transform duration-300 hover:-translate-y-1 cursor-pointer"
+              className="group relative block w-full p-2.5 sm:p-3.5 rounded-[26px] bg-gradient-to-br from-[#E8F2FF] via-[#FAF6EE] to-[#FFF4D6] border-[2.5px] border-[#182230] shadow-[8px_8px_0_#182230] hover:shadow-[11px_11px_0_#2563EB] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2563EB]/30 transition-all duration-300 hover:-translate-y-1 cursor-pointer"
             >
-              <div className="relative aspect-video max-h-[500px] w-full overflow-hidden">
+              <div className="relative aspect-video max-h-[500px] w-full rounded-[16px] overflow-hidden border-[2px] border-[#182230] bg-[#0B1120]">
+                {!videoReady && (
+                  <div
+                    aria-hidden="true"
+                    className="skeleton-sketch absolute inset-0 z-10"
+                  />
+                )}
                 <video
+                  ref={videoRef}
                   autoPlay
                   loop
                   muted
                   playsInline
                   preload="metadata"
-                  className="w-full h-full object-cover opacity-95 group-hover:opacity-100 transition-opacity duration-300"
+                  onLoadedData={() => setVideoReady(true)}
+                  onCanPlay={() => setVideoReady(true)}
+                  onError={() => setVideoReady(true)}
+                  className={`w-full h-full object-cover transition-opacity duration-500 ${
+                    videoReady ? 'opacity-95 group-hover:opacity-100' : 'opacity-0'
+                  }`}
                   src={PROMO_VIDEO_SRC}
                 />
 
-                <div className="absolute inset-0 flex items-center justify-center bg-black/10 group-hover:bg-black/5 transition-colors">
-                  <span className="w-16 h-16 rounded-full bg-white/95 text-[#182230] shadow-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-110">
+                <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/10 group-hover:bg-black/5 transition-colors">
+                  <span className="w-16 h-16 rounded-full bg-white/95 border-[2px] border-[#182230] text-[#182230] shadow-[4px_4px_0_#182230] flex items-center justify-center transition-transform duration-200 group-hover:scale-110">
                     <Play className="w-6 h-6 fill-[#182230] text-[#182230] ml-0.5" />
                   </span>
                 </div>
 
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#FAF6EE]/80 to-transparent"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-20 bg-gradient-to-t from-[#0B1120]/45 to-transparent"
                 />
               </div>
             </button>
